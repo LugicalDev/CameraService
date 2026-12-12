@@ -96,6 +96,8 @@ local offset = Vector3.zero
 local updateShake = 0
 local delta = 0;
 local differenceVector = Vector2.zero;
+local stickVector = Vector2.zero; --> Console right stick, applied every frame
+local ignoredTouches = {}; --> Touches that started on the thumbstick or a button
 local waistCache;
 local wobbleAngle = 0;
 local neckCache;
@@ -410,15 +412,29 @@ end
 local lapsed = 1000 --> Used for dampening while jumping/falling
 local arrowKeyAngle = 0
 local pastCamRot = CFrame.Angles(0,0,0)
+--> @isOnThumbstick: true if a screen position is over the mobile move stick
+local function isOnThumbstick(position: Vector3): boolean
+	local touchGui = player.PlayerGui:FindFirstChild("TouchGui")
+	local controls = touchGui and touchGui:FindFirstChild("TouchControlFrame")
+	if not controls then return false end
+
+	for _, frame in controls:GetChildren() do
+		if not frame:IsA("GuiObject") or not frame.Visible or not frame.Name:find("Thumbstick") then continue end
+
+		local pos, size = frame.AbsolutePosition, frame.AbsoluteSize
+		local inX = position.X >= pos.X and position.X <= pos.X + size.X
+		local inY = position.Y >= pos.Y and position.Y <= pos.Y + size.Y
+		if inX and inY then return true end
+	end
+
+	return false
+end
+
 local function updateCamera(deltaTime: number) 
 
 	local self = CameraService
 	--> Console has different inputs + logic. This helps set up CONSOLE camera movement
-	if UserInputService.GamepadEnabled then
-		cameraRotation -= differenceVector
-	else
-		differenceVector = Vector2.zero
-	end
+	cameraRotation -= stickVector
 	--> Clamp the y-vals for camera rotating
 	cameraRotation = Vector2.new(
 		self.xLock and self.atX or cameraRotation.X, 
@@ -598,6 +614,18 @@ function CameraService:SetCameraView(__type: string)
 		--> @onInputChange: stores input, convert to Vector2 with rotation data
 		local function onInputChange(input, gpe) 
 			updateZoom(input, gpe)
+
+			--> Releasing the right stick stops console spin
+			if input.KeyCode == Enum.KeyCode.Thumbstick2 and (input.UserInputState == Enum.UserInputState.End or input.Position.Magnitude < 0.2) then
+				stickVector = Vector2.zero
+			end
+
+			--> Touches that start on the move stick or a button never turn the camera
+			if input.UserInputType == Enum.UserInputType.Touch then
+				if input.UserInputState == Enum.UserInputState.Begin and (gpe or isOnThumbstick(input.Position)) then ignoredTouches[input] = true end
+				if input.UserInputState == Enum.UserInputState.End then ignoredTouches[input] = nil return end
+				if ignoredTouches[input] then return end
+			end
 			local rightHold = self.LockMouse or UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton2)
 			local mobile = input.UserInputType == Enum.UserInputType.Touch
 			local console = input.UserInputType == Enum.UserInputType.Gamepad1 and input.KeyCode == Enum.KeyCode.Thumbstick2
@@ -617,7 +645,9 @@ function CameraService:SetCameraView(__type: string)
 					)
 				end
 				--> Update rotation once if not console; console updates rotation on each frame
-				if not console then
+				if console then
+					stickVector = differenceVector
+				else
 					cameraRotation -= differenceVector
 					cameraRotation = Vector2.new(self.xLock and self.atX or cameraRotation.X, self.yLock and self.atY or math.clamp(cameraRotation.Y, math.rad(-self.Angle), math.rad(self.Angle)))
 				end
